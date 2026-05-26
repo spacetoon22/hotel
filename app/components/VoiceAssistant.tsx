@@ -14,13 +14,14 @@ export default function VoiceAssistant() {
   const [isConnecting, setIsConnecting] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [uiError, setUiError] = useState<string | null>(null);
-  
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [typeInput, setTypeInput] = useState("");
-  
+  const [isTyping, setIsTyping] = useState(false);
+
   const vapiRef = useRef<Vapi | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const publicKey = process.env.NEXT_PUBLIC_VAPI_PUBLIC_KEY;
   const assistantId = process.env.NEXT_PUBLIC_VAPI_ASSISTANT_ID;
@@ -35,12 +36,17 @@ export default function VoiceAssistant() {
       setIsActive(true);
       setIsChatOpen(true);
       setUiError(null);
-      setMessages([{ id: "welcome", text: "🎙️ Connected! Speak or type below to interact...", sender: "ai" }]);
+      setMessages([{
+        id: "welcome",
+        text: "Connected! 🎙️ Speak or type to ask anything about the hotel.",
+        sender: "ai"
+      }]);
     });
 
     vapiInstance.on("call-end", () => {
       setIsConnecting(false);
       setIsActive(false);
+      setIsTyping(false);
     });
 
     vapiInstance.on("error", (error) => {
@@ -52,199 +58,305 @@ export default function VoiceAssistant() {
 
     vapiInstance.on("message", (message: any) => {
       if (message.type === "transcript" && message.role === "assistant") {
+        if (message.transcriptType === "partial") {
+          setIsTyping(true);
+          if (typingTimer.current) clearTimeout(typingTimer.current);
+          typingTimer.current = setTimeout(() => setIsTyping(false), 1500);
+        } else {
+          setIsTyping(false);
+        }
         setMessages((prev) => {
           const filtered = prev.filter((m) => !m.isPartial);
-          return [
-            ...filtered,
-            {
-              id: message.timestamp || Date.now().toString(),
-              text: message.transcript,
-              sender: "ai",
-              isPartial: message.transcriptType === "partial"
-            }
-          ];
+          return [...filtered, {
+            id: message.timestamp || Date.now().toString(),
+            text: message.transcript,
+            sender: "ai",
+            isPartial: message.transcriptType === "partial"
+          }];
         });
       }
-
       if (message.type === "transcript" && message.role === "user") {
         setMessages((prev) => {
           const filtered = prev.filter((m) => !m.isPartial || m.sender !== "user");
-          return [
-            ...filtered,
-            {
-              id: message.timestamp || Date.now().toString(),
-              text: message.transcript,
-              sender: "user",
-              isPartial: message.transcriptType === "partial"
-            }
-          ];
+          return [...filtered, {
+            id: message.timestamp || Date.now().toString(),
+            text: message.transcript,
+            sender: "user",
+            isPartial: message.transcriptType === "partial"
+          }];
         });
       }
     });
 
-    return () => {
-      vapiInstance.removeAllListeners();
-    };
+    return () => { vapiInstance.removeAllListeners(); };
   }, [publicKey]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isChatOpen]);
+  }, [messages, isChatOpen, isTyping]);
 
   const handleVoiceCall = async () => {
     setUiError(null);
-    if (!vapiRef.current || !assistantId) {
-      setUiError("Configuration keys missing.");
-      return;
-    }
+    if (!vapiRef.current || !assistantId) { setUiError("Configuration keys missing."); return; }
     if (isActive) {
       vapiRef.current.stop();
     } else {
       setIsConnecting(true);
-      try {
-        await vapiRef.current.start(assistantId);
-      } catch (error) {
-        setUiError("Microphone access denied.");
-        setIsConnecting(false);
-      }
+      try { await vapiRef.current.start(assistantId); }
+      catch { setUiError("Microphone access denied."); setIsConnecting(false); }
     }
   };
 
-  // Inject a manual text input string directly into the active Vapi model session
-  const handleSendTextReply = (e: React.FormEvent) => {
+  const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     if (!typeInput.trim() || !vapiRef.current || !isActive) return;
-
-    // 1. Manually push our typed text to the screen UI feed immediately
-    const userMsgId = Date.now().toString();
-    setMessages((prev) => [
-      ...prev,
-      { id: userMsgId, text: typeInput, sender: "user" }
-    ]);
-
-    // 2. Dispatch text command request through Vapi Session Data Layer
-    vapiRef.current.send({
-      type: "add-message",
-      message: {
-        role: "user",
-        content: typeInput,
-      },
-    });
-
+    setMessages((prev) => [...prev, { id: Date.now().toString(), text: typeInput, sender: "user" }]);
+    vapiRef.current.send({ type: "add-message", message: { role: "user", content: typeInput } });
     setTypeInput("");
   };
 
   return (
-    <div 
-      className="flex flex-col items-end gap-3 font-sans"
-      style={{
-        position: 'fixed',
-        bottom: '24px',
-        right: '24px',
-        zIndex: 9999,
-        pointerEvents: 'auto'
-      }}
-    >
-      {/* ── LIVE INTERACTION WINDOW ── */}
+    <div style={{ position: "fixed", bottom: "24px", right: "24px", zIndex: 9999, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "12px" }}>
+
+      {/* ── CHAT WINDOW ── */}
       {isChatOpen && (
-        <div className="w-80 h-96 bg-white rounded-2xl shadow-2xl border border-gray-100 flex flex-col overflow-hidden transition-all duration-200">
-          <div className="bg-blue-600 p-4 text-white flex justify-between items-center">
-            <div>
-              <h4 className="text-sm font-bold">Live AI Interaction</h4>
-              <p className="text-[10px] text-blue-100">
-                {isActive ? "🟢 Streaming live interaction..." : "🔴 Call Session Idle"}
-              </p>
+        <div style={{
+          width: "340px",
+          borderRadius: "20px",
+          background: "rgba(15, 23, 42, 0.85)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
+          border: "0.5px solid rgba(255,255,255,0.12)",
+          overflow: "hidden",
+          boxShadow: "0 24px 64px rgba(0,0,0,0.45)",
+          display: "flex",
+          flexDirection: "column",
+        }}>
+          {/* Header */}
+          <div style={{
+            padding: "12px 16px",
+            background: "linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%)",
+            display: "flex", justifyContent: "space-between", alignItems: "center"
+          }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <div style={{ position: "relative", width: "32px", height: "32px" }}>
+                <div style={{
+                  width: "32px", height: "32px", borderRadius: "50%",
+                  background: "rgba(255,255,255,0.2)",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontSize: "14px", color: "#fff", fontWeight: "600"
+                }}>✦</div>
+                {isActive && (
+                  <div style={{
+                    position: "absolute", bottom: "0", right: "0",
+                    width: "9px", height: "9px", borderRadius: "50%",
+                    background: "#22c55e", border: "2px solid #1d4ed8"
+                  }} />
+                )}
+              </div>
+              <div>
+                <div style={{ fontSize: "13px", fontWeight: "600", color: "#fff" }}>Atlas Aqua AI</div>
+                <div style={{ fontSize: "10px", color: "rgba(255,255,255,0.65)", marginTop: "1px" }}>
+                  {isActive ? "🟢 Streaming live..." : "🔴 Session idle"}
+                </div>
+              </div>
             </div>
-            <button onClick={() => setIsChatOpen(false)} className="text-white hover:text-gray-200 text-lg">✕</button>
+            <button
+              onClick={() => setIsChatOpen(false)}
+              style={{
+                width: "26px", height: "26px", borderRadius: "50%",
+                background: "rgba(255,255,255,0.15)", border: "none",
+                cursor: "pointer", color: "#fff", fontSize: "12px",
+                display: "flex", alignItems: "center", justifyContent: "center"
+              }}
+            >✕</button>
           </div>
 
-          {/* Transcripts Display Box */}
-          <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-gray-50 flex flex-col">
+          {/* Messages */}
+          <div style={{
+            padding: "12px", display: "flex", flexDirection: "column",
+            gap: "8px", maxHeight: "260px", overflowY: "auto",
+            scrollbarWidth: "none"
+          }}>
             {messages.length === 0 ? (
-              <p className="text-[11px] text-gray-400 text-center my-auto">
-                No active session data. Click "Voice Call" to start interacting.
+              <p style={{ fontSize: "11px", color: "rgba(255,255,255,0.35)", textAlign: "center", margin: "auto" }}>
+                Start a voice call to begin.
               </p>
             ) : (
               messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`max-w-[85%] p-2.5 rounded-2xl text-xs line-height-relaxed ${
-                    msg.sender === "user"
-                      ? "bg-blue-600 text-white self-end rounded-tr-none"
-                      : "bg-white text-gray-800 self-start rounded-tl-none border border-gray-200 shadow-sm"
-                  } ${msg.isPartial ? "opacity-60 italic" : "opacity-100"}`}
-                >
-                  {msg.text}
+                <div key={msg.id} style={{
+                  display: "flex", gap: "8px",
+                  alignItems: "flex-end",
+                  flexDirection: msg.sender === "user" ? "row-reverse" : "row",
+                  alignSelf: msg.sender === "user" ? "flex-end" : "flex-start",
+                  maxWidth: "85%",
+                  opacity: msg.isPartial ? 0.6 : 1,
+                }}>
+                  <div style={{
+                    width: "24px", height: "24px", borderRadius: "50%", flexShrink: 0,
+                    background: msg.sender === "user" ? "#1d4ed8" : "rgba(255,255,255,0.1)",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    fontSize: "10px", color: "rgba(255,255,255,0.7)"
+                  }}>
+                    {msg.sender === "user" ? "U" : "✦"}
+                  </div>
+                  <div style={{
+                    padding: "9px 13px",
+                    borderRadius: msg.sender === "user" ? "16px 16px 4px 16px" : "16px 16px 16px 4px",
+                    fontSize: "12px", lineHeight: "1.55", color: "rgba(255,255,255,0.9)",
+                    background: msg.sender === "user" ? "#1d4ed8" : "rgba(255,255,255,0.08)",
+                    border: `0.5px solid ${msg.sender === "user" ? "transparent" : "rgba(255,255,255,0.1)"}`,
+                    fontStyle: msg.isPartial ? "italic" : "normal"
+                  }}>
+                    {msg.text}
+                  </div>
                 </div>
               ))
+            )}
+
+            {/* Typing indicator */}
+            {isTyping && (
+              <div style={{ display: "flex", gap: "8px", alignItems: "flex-end", maxWidth: "85%" }}>
+                <div style={{
+                  width: "24px", height: "24px", borderRadius: "50%",
+                  background: "rgba(255,255,255,0.1)",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontSize: "10px", color: "rgba(255,255,255,0.7)"
+                }}>✦</div>
+                <div style={{
+                  padding: "10px 14px",
+                  borderRadius: "16px 16px 16px 4px",
+                  background: "rgba(255,255,255,0.08)",
+                  border: "0.5px solid rgba(255,255,255,0.1)",
+                  display: "flex", gap: "4px", alignItems: "center"
+                }}>
+                  {[0, 1, 2].map((i) => (
+                    <span key={i} style={{
+                      width: "6px", height: "6px", borderRadius: "50%",
+                      background: "rgba(255,255,255,0.5)",
+                      display: "inline-block",
+                      animation: "bounce 1.2s infinite",
+                      animationDelay: `${i * 0.2}s`
+                    }} />
+                  ))}
+                </div>
+              </div>
             )}
             <div ref={chatEndRef} />
           </div>
 
-          {/* ── INTERACTIVE TEXT-REPLY FORM ── */}
+          {/* Text input */}
           {isActive && (
-            <form onSubmit={handleSendTextReply} className="p-2.5 bg-white border-t border-gray-100 flex gap-2">
+            <form onSubmit={handleSendText} style={{
+              padding: "10px 12px",
+              background: "rgba(0,0,0,0.25)",
+              display: "flex", gap: "8px", alignItems: "center",
+              borderTop: "0.5px solid rgba(255,255,255,0.08)"
+            }}>
               <input
                 type="text"
                 value={typeInput}
                 onChange={(e) => setTypeInput(e.target.value)}
-                placeholder="Type your question to the AI..."
-                className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs outline-none focus:border-blue-500 text-black placeholder-gray-400"
+                placeholder="Type your question..."
+                style={{
+                  flex: 1, background: "rgba(255,255,255,0.07)",
+                  border: "0.5px solid rgba(255,255,255,0.12)",
+                  borderRadius: "20px", padding: "8px 14px",
+                  fontSize: "11px", color: "rgba(255,255,255,0.9)",
+                  outline: "none"
+                }}
               />
-              <button 
-                type="submit"
-                disabled={!typeInput.trim()}
-                className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-200 text-white px-3 py-2 rounded-xl text-xs font-semibold transition-colors duration-150"
-              >
-                Send
-              </button>
+              <button type="submit" disabled={!typeInput.trim()} style={{
+                width: "32px", height: "32px", borderRadius: "50%",
+                background: typeInput.trim() ? "#1d4ed8" : "rgba(255,255,255,0.1)",
+                border: "none", cursor: typeInput.trim() ? "pointer" : "default",
+                color: "#fff", fontSize: "14px", flexShrink: 0,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                transition: "background 0.15s"
+              }}>↑</button>
             </form>
           )}
         </div>
       )}
 
-      {/* ── ERROR DISPLAY ── */}
+      {/* ── ERROR ── */}
       {uiError && (
-        <div className="p-3 text-xs text-red-700 bg-red-50 rounded-xl border border-red-200 shadow-md max-w-xs text-center">
-          {uiError}
-        </div>
+        <div style={{
+          padding: "10px 14px", fontSize: "11px", color: "#f87171",
+          background: "rgba(239,68,68,0.1)", borderRadius: "12px",
+          border: "0.5px solid rgba(239,68,68,0.3)", maxWidth: "240px", textAlign: "center"
+        }}>{uiError}</div>
       )}
 
-      {/* ── CONTROL DOCK PANEL ── */}
-      <div className="bg-white/95 backdrop-blur-md p-4 rounded-2xl shadow-2xl border border-gray-100 w-72 flex flex-col items-center text-center">
-        <div className="flex items-center gap-2 mb-1">
-          <span className={`h-2.5 w-2.5 rounded-full ${isActive ? "bg-green-500 animate-pulse" : "bg-blue-500"}`}></span>
-          <h4 className="text-sm font-bold text-gray-800">Atlas Aqua AI</h4>
-        </div>
-        <p className="text-xs text-gray-500 mb-4 px-2">
-          {isActive ? "Connected! Speak or type into the window." : "Have a question? Talk with our concierge."}
-        </p>
-
-        <div className="flex gap-2 w-full justify-center">
-          <button
-            onClick={() => setIsChatOpen(!isChatOpen)}
-            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl transition-all duration-150 ${
-              isChatOpen ? "bg-gray-200 text-gray-800" : "bg-gray-100 hover:bg-gray-200 text-gray-700"
-            }`}
-          >
-            📋 {isChatOpen ? "Hide Text" : "Show Text"}
-          </button>
-
+      {/* ── FLOATING DOCK ── */}
+      <div style={{
+        display: "flex", alignItems: "center", gap: "12px",
+        background: "rgba(15,23,42,0.85)", backdropFilter: "blur(20px)",
+        WebkitBackdropFilter: "blur(20px)",
+        border: "0.5px solid rgba(255,255,255,0.12)",
+        borderRadius: "50px", padding: "8px 16px 8px 8px",
+        boxShadow: "0 8px 32px rgba(0,0,0,0.35)"
+      }}>
+        {/* Mic button with pulse rings */}
+        <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "48px", height: "48px" }}>
+          {isActive && [0, 1, 2].map((i) => (
+            <span key={i} style={{
+              position: "absolute", width: "48px", height: "48px",
+              borderRadius: "50%", border: "2px solid #1d4ed8",
+              opacity: 0,
+              animation: `pulse 2s ease-out infinite`,
+              animationDelay: `${i * 0.5}s`,
+              pointerEvents: "none"
+            }} />
+          ))}
           <button
             onClick={handleVoiceCall}
             disabled={isConnecting}
-            className={`flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl transition-all duration-200 shadow-sm active:scale-95 ${
-              isActive
-                ? "bg-red-500 hover:bg-red-600 text-white animate-pulse"
-                : isConnecting
-                ? "bg-gray-400 text-white cursor-not-allowed"
-                : "bg-blue-600 hover:bg-blue-700 text-white"
-            }`}
+            style={{
+              width: "48px", height: "48px", borderRadius: "50%",
+              background: isActive ? "#dc2626" : "#1d4ed8",
+              border: "none", cursor: isConnecting ? "not-allowed" : "pointer",
+              fontSize: "20px", display: "flex", alignItems: "center", justifyContent: "center",
+              transition: "background 0.2s, transform 0.1s",
+              transform: "scale(1)",
+              position: "relative", zIndex: 1
+            }}
           >
-            {isConnecting ? "🔄 Connecting..." : isActive ? "🛑 Stop" : "📞 Voice Call"}
+            {isConnecting ? "⏳" : isActive ? "🛑" : "🎙️"}
           </button>
         </div>
+
+        <div>
+          <div style={{ fontSize: "13px", fontWeight: "600", color: "rgba(255,255,255,0.9)" }}>Atlas Aqua AI</div>
+          <div style={{ fontSize: "10px", color: "rgba(255,255,255,0.45)", marginTop: "1px" }}>
+            {isConnecting ? "Connecting..." : isActive ? "Connected — speaking" : "Tap to speak"}
+          </div>
+        </div>
+
+        <button
+          onClick={() => setIsChatOpen(!isChatOpen)}
+          style={{
+            padding: "6px 14px", borderRadius: "20px",
+            background: isChatOpen ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.07)",
+            border: "0.5px solid rgba(255,255,255,0.15)",
+            color: "rgba(255,255,255,0.75)", fontSize: "11px",
+            cursor: "pointer", fontWeight: "500", whiteSpace: "nowrap"
+          }}
+        >
+          {isChatOpen ? "Hide" : "💬 Chat"}
+        </button>
       </div>
+
+      <style>{`
+        @keyframes pulse {
+          0% { transform: scale(1); opacity: 0.6; }
+          100% { transform: scale(2.4); opacity: 0; }
+        }
+        @keyframes bounce {
+          0%, 60%, 100% { transform: translateY(0); }
+          30% { transform: translateY(-5px); }
+        }
+      `}</style>
     </div>
   );
 }
