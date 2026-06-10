@@ -1,6 +1,5 @@
 "use client";
-
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, FormEvent } from "react";
 import Vapi from "@vapi-ai/web";
 
 interface Message {
@@ -10,7 +9,12 @@ interface Message {
   isPartial?: boolean;
 }
 
-export default function VoiceAssistant() {
+interface VoiceAssistantProps {
+  userId: string;
+  userName: string;
+}
+
+export default function VoiceAssistant({ userId, userName }: VoiceAssistantProps) {
   const [isConnecting, setIsConnecting] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const [uiError, setUiError] = useState<string | null>(null);
@@ -28,6 +32,7 @@ export default function VoiceAssistant() {
 
   useEffect(() => {
     if (!publicKey) return;
+
     const vapiInstance = new Vapi(publicKey);
     vapiRef.current = vapiInstance;
 
@@ -36,11 +41,13 @@ export default function VoiceAssistant() {
       setIsActive(true);
       setIsChatOpen(true);
       setUiError(null);
-      setMessages([{
-        id: "welcome",
-        text: "Connected! 🎙️ Speak or type to ask anything about the hotel.",
-        sender: "ai"
-      }]);
+      setMessages([
+        {
+          id: "welcome",
+          text: `Bienvenue à l'Aqua Mirage, ${userName}! 🌊 Speak or type to ask anything about your stay.`,
+          sender: "ai",
+        },
+      ]);
     });
 
     vapiInstance.on("call-end", () => {
@@ -57,6 +64,7 @@ export default function VoiceAssistant() {
     });
 
     vapiInstance.on("message", (message: any) => {
+      // Assistant transcripts
       if (message.type === "transcript" && message.role === "assistant") {
         if (message.transcriptType === "partial") {
           setIsTyping(true);
@@ -65,60 +73,104 @@ export default function VoiceAssistant() {
         } else {
           setIsTyping(false);
         }
+
         setMessages((prev) => {
           const filtered = prev.filter((m) => !m.isPartial);
-          return [...filtered, {
-            id: message.timestamp || Date.now().toString(),
-            text: message.transcript,
-            sender: "ai",
-            isPartial: message.transcriptType === "partial"
-          }];
+          return [
+            ...filtered,
+            {
+              id: message.timestamp || Date.now().toString(),
+              text: message.transcript,
+              sender: "ai",
+              isPartial: message.transcriptType === "partial",
+            },
+          ];
         });
       }
+
+      // User transcripts (from voice)
       if (message.type === "transcript" && message.role === "user") {
         setMessages((prev) => {
           const filtered = prev.filter((m) => !m.isPartial || m.sender !== "user");
-          return [...filtered, {
-            id: message.timestamp || Date.now().toString(),
-            text: message.transcript,
-            sender: "user",
-            isPartial: message.transcriptType === "partial"
-          }];
+          return [
+            ...filtered,
+            {
+              id: message.timestamp || Date.now().toString(),
+              text: message.transcript,
+              sender: "user",
+              isPartial: message.transcriptType === "partial",
+            },
+          ];
         });
       }
     });
 
-    return () => { vapiInstance.removeAllListeners(); };
-  }, [publicKey]);
+    return () => {
+      vapiInstance.removeAllListeners();
+    };
+  }, [publicKey, userName]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isChatOpen, isTyping]);
 
+  // ==================== NEW: Text Message Handler ====================
+  const handleSendText = (e: FormEvent) => {
+    e.preventDefault();
+    if (!typeInput.trim() || !vapiRef.current || !isActive) return;
+
+    const userMessage = typeInput.trim();
+
+    // Add user message immediately to UI
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: Date.now().toString(),
+        text: userMessage,
+        sender: "user",
+      },
+    ]);
+
+    // Send to Vapi
+    vapiRef.current.send({
+      type: "add-message",
+      message: {
+        role: "user",
+        content: userMessage,
+      },
+    });
+
+    setTypeInput(""); // Clear input
+  };
+
   const handleVoiceCall = async () => {
     setUiError(null);
-    if (!vapiRef.current || !assistantId) { setUiError("Configuration keys missing."); return; }
+    if (!vapiRef.current || !assistantId) {
+      setUiError("Configuration keys missing.");
+      return;
+    }
+
     if (isActive) {
       vapiRef.current.stop();
     } else {
       setIsConnecting(true);
-      try { await vapiRef.current.start(assistantId); }
-      catch { setUiError("Microphone access denied."); setIsConnecting(false); }
+      try {
+        await vapiRef.current.start(assistantId, {
+          variableValues: {
+            guest_id: userId,
+            guest_name: userName,
+          },
+        });
+      } catch {
+        setUiError("Microphone access denied.");
+        setIsConnecting(false);
+      }
     }
-  };
-
-  const handleSendText = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!typeInput.trim() || !vapiRef.current || !isActive) return;
-    setMessages((prev) => [...prev, { id: Date.now().toString(), text: typeInput, sender: "user" }]);
-    vapiRef.current.send({ type: "add-message", message: { role: "user", content: typeInput } });
-    setTypeInput("");
   };
 
   return (
     <div style={{ position: "fixed", bottom: "24px", right: "24px", zIndex: 9999, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "12px" }}>
-
-      {/* ── CHAT WINDOW ── */}
+      {/* CHAT WINDOW */}
       {isChatOpen && (
         <div style={{
           width: "340px",
@@ -172,7 +224,7 @@ export default function VoiceAssistant() {
             >✕</button>
           </div>
 
-          {/* Messages */}
+          {/* Messages Area */}
           <div style={{
             padding: "12px", display: "flex", flexDirection: "column",
             gap: "8px", maxHeight: "260px", overflowY: "auto",
@@ -245,7 +297,7 @@ export default function VoiceAssistant() {
             <div ref={chatEndRef} />
           </div>
 
-          {/* Text input */}
+          {/* Text Input */}
           {isActive && (
             <form onSubmit={handleSendText} style={{
               padding: "10px 12px",
@@ -279,7 +331,7 @@ export default function VoiceAssistant() {
         </div>
       )}
 
-      {/* ── ERROR ── */}
+      {/* Error Message */}
       {uiError && (
         <div style={{
           padding: "10px 14px", fontSize: "11px", color: "#f87171",
@@ -288,7 +340,7 @@ export default function VoiceAssistant() {
         }}>{uiError}</div>
       )}
 
-      {/* ── FLOATING DOCK ── */}
+      {/* Floating Dock */}
       <div style={{
         display: "flex", alignItems: "center", gap: "12px",
         background: "rgba(15,23,42,0.85)", backdropFilter: "blur(20px)",
@@ -297,7 +349,6 @@ export default function VoiceAssistant() {
         borderRadius: "50px", padding: "8px 16px 8px 8px",
         boxShadow: "0 8px 32px rgba(0,0,0,0.35)"
       }}>
-        {/* Mic button with pulse rings */}
         <div style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "48px", height: "48px" }}>
           {isActive && [0, 1, 2].map((i) => (
             <span key={i} style={{
@@ -318,7 +369,6 @@ export default function VoiceAssistant() {
               border: "none", cursor: isConnecting ? "not-allowed" : "pointer",
               fontSize: "20px", display: "flex", alignItems: "center", justifyContent: "center",
               transition: "background 0.2s, transform 0.1s",
-              transform: "scale(1)",
               position: "relative", zIndex: 1
             }}
           >
