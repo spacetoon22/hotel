@@ -49,7 +49,7 @@ export default function VoiceAssistant({ userId, userName }: VoiceAssistantProps
         setUiError(null);
         setMessages([
           {
-            text: `Welcome to Amanora Resort, ${userName || "Guest"}! 🌊 Speak or type to ask anything about your stay.`,
+            text: `Welcome to Amanora Resort, ${userName || "Guest"}! 🌊 I am Maya, your professional virtual assistant.`,
             date: Date.now().toString(),
             sender: "ai",
           },
@@ -218,7 +218,7 @@ export default function VoiceAssistant({ userId, userName }: VoiceAssistantProps
                 )}
               </div>
               <div>
-                <div style={{ fontSize: "14px", fontWeight: "700", color: "#1e2229", fontFamily: "serif" }}>Amanora AI</div>
+                <div style={{ fontSize: "14px", fontWeight: "700", color: "#1e2229", fontFamily: "serif" }}>Maya AI</div>
                 <div style={{ fontSize: "10px", color: "rgba(30, 34, 41, 0.7)", marginTop: "1px", fontWeight: "500" }}>
                   {isActive ? "🟢 Streaming live..." : "🔴 Session idle"}
                 </div>
@@ -398,7 +398,7 @@ export default function VoiceAssistant({ userId, userName }: VoiceAssistantProps
         </div>
 
         <div>
-          <div style={{ fontSize: "14px", fontWeight: "700", color: "#1e2229", fontFamily: "serif" }}>Amanora AI</div>
+          <div style={{ fontSize: "14px", fontWeight: "700", color: "#1e2229", fontFamily: "serif" }}>Maya AI</div>
           <div style={{ fontSize: "10px", color: "rgba(30, 34, 41, 0.6)", marginTop: "1px" }}>
             {isConnecting ? "Connecting..." : isActive ? "Connected — speaking" : "Tap to speak"}
           </div>

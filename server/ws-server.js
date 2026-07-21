@@ -1,7 +1,6 @@
 const { WebSocketServer } = require("ws");
 const http = require("http");
 const jwt = require("jsonwebtoken");
-const url = require("url");
 const fs = require("fs");
 const path = require("path");
 
@@ -82,8 +81,8 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on("upgrade", (request, socket, head) => {
-  const parsedUrl = url.parse(request.url, true);
-  const token = parsedUrl.query.token;
+  const parsedUrl = new URL(request.url, "http://localhost");
+  const token = parsedUrl.searchParams.get("token");
 
   if (!token) {
     socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");

@@ -132,6 +132,7 @@ export default function Navbar() {
       } catch (e) {
         if (!cancelled) {
           console.error("Failed to initialize WebSocket:", e);
+          reconnectTimeout = setTimeout(connectWS, 5000);
         }
       }
     };
